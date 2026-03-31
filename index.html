@@ -1,0 +1,470 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<title>Helicopter Rescue!</title>
+<style>
+  * { margin: 0; padding: 0; box-sizing: border-box; }
+  body { background: #111; display: flex; justify-content: center; align-items: center; height: 100vh; overflow: hidden; }
+  canvas { border: 2px solid #444; border-radius: 8px; }
+  #ui {
+    position: absolute; top: 20px; left: 50%; transform: translateX(-50%);
+    color: #fff; font-family: 'Segoe UI', Arial, sans-serif; font-size: 20px;
+    text-align: center; pointer-events: none; text-shadow: 2px 2px 4px rgba(0,0,0,0.7);
+  }
+  #instructions {
+    position: absolute; bottom: 20px; left: 50%; transform: translateX(-50%);
+    color: #ccc; font-family: 'Segoe UI', Arial, sans-serif; font-size: 14px;
+    text-align: center; pointer-events: none;
+  }
+  #startScreen {
+    position: absolute; top: 0; left: 0; width: 100%; height: 100%;
+    display: flex; flex-direction: column; justify-content: center; align-items: center;
+    background: rgba(0,0,0,0.85); color: #fff; font-family: 'Segoe UI', Arial, sans-serif;
+    z-index: 10;
+  }
+  #startScreen h1 { font-size: 48px; margin-bottom: 20px; color: #FFD700; }
+  #startScreen p { font-size: 18px; margin: 5px 0; color: #ccc; }
+  #startScreen .start-btn {
+    margin-top: 30px; padding: 15px 40px; font-size: 24px; cursor: pointer;
+    background: #FFD700; border: none; border-radius: 8px; font-weight: bold;
+    pointer-events: all;
+  }
+  #startScreen .start-btn:hover { background: #FFC000; }
+</style>
+</head>
+<body>
+
+<div id="startScreen">
+  <h1>Helicopter Rescue!</h1>
+  <p>Arrow Keys / WASD to fly</p>
+  <p>Press <b>E</b> to pick up people</p>
+  <p>Fly them to the green landing pad!</p>
+  <button class="start-btn" onclick="startGame()">PLAY</button>
+</div>
+
+<canvas id="game" width="900" height="600"></canvas>
+<div id="ui">
+  <span id="score">Rescued: 0</span> &nbsp;|&nbsp; <span id="carrying">Carrying: 0/3</span>
+</div>
+<div id="instructions">Arrow Keys / WASD = Fly &nbsp;&nbsp; E = Pick up / Drop off people</div>
+
+<script>
+const canvas = document.getElementById('game');
+const ctx = canvas.getContext('2d');
+
+// Game state
+let heli = { x: 400, y: 100, vx: 0, vy: 0, w: 70, h: 35, carrying: [], maxCarry: 3 };
+let people = [];
+let score = 0;
+let clouds = [];
+let particles = [];
+let time = 0;
+let gameStarted = false;
+let bladeAngle = 0;
+
+// Landing pad
+const pad = { x: 50, y: 520, w: 120, h: 15 };
+
+// Keys
+const keys = {};
+window.addEventListener('keydown', e => { keys[e.key.toLowerCase()] = true; e.preventDefault(); });
+window.addEventListener('keyup', e => { keys[e.key.toLowerCase()] = false; });
+
+function startGame() {
+  document.getElementById('startScreen').style.display = 'none';
+  gameStarted = true;
+  spawnPeople(6);
+  spawnClouds();
+  loop();
+}
+
+function spawnPeople(count) {
+  for (let i = 0; i < count; i++) {
+    people.push({
+      x: 200 + Math.random() * 650,
+      y: 530,
+      w: 20, h: 30,
+      color: `hsl(${Math.random()*360}, 70%, 60%)`,
+      waveOffset: Math.random() * Math.PI * 2,
+      rescued: false
+    });
+  }
+}
+
+function spawnClouds() {
+  for (let i = 0; i < 6; i++) {
+    clouds.push({ x: Math.random() * 900, y: 30 + Math.random() * 150, r: 25 + Math.random() * 35, speed: 0.2 + Math.random() * 0.3 });
+  }
+}
+
+function drawSky() {
+  let grad = ctx.createLinearGradient(0, 0, 0, 600);
+  grad.addColorStop(0, '#1a1a4e');
+  grad.addColorStop(0.5, '#4a80b4');
+  grad.addColorStop(0.85, '#7ec8e3');
+  grad.addColorStop(1, '#5a9e5a');
+  ctx.fillStyle = grad;
+  ctx.fillRect(0, 0, 900, 600);
+}
+
+function drawGround() {
+  ctx.fillStyle = '#3a7a3a';
+  ctx.fillRect(0, 555, 900, 45);
+  // Grass tufts
+  ctx.strokeStyle = '#2d6b2d';
+  ctx.lineWidth = 2;
+  for (let i = 0; i < 900; i += 12) {
+    let h = 4 + Math.sin(i * 0.5 + time * 0.02) * 3;
+    ctx.beginPath();
+    ctx.moveTo(i, 555);
+    ctx.lineTo(i + 3, 555 - h);
+    ctx.stroke();
+  }
+}
+
+function drawClouds() {
+  ctx.fillStyle = 'rgba(255,255,255,0.6)';
+  for (let c of clouds) {
+    c.x += c.speed;
+    if (c.x > 950) c.x = -50;
+    ctx.beginPath();
+    ctx.arc(c.x, c.y, c.r, 0, Math.PI * 2);
+    ctx.arc(c.x + c.r * 0.7, c.y - c.r * 0.3, c.r * 0.7, 0, Math.PI * 2);
+    ctx.arc(c.x - c.r * 0.5, c.y + c.r * 0.1, c.r * 0.6, 0, Math.PI * 2);
+    ctx.fill();
+  }
+}
+
+function drawPad() {
+  // Landing pad with H marking
+  ctx.fillStyle = '#2ecc40';
+  ctx.shadowColor = '#2ecc40';
+  ctx.shadowBlur = 10 + Math.sin(time * 0.05) * 5;
+  ctx.fillRect(pad.x, pad.y, pad.w, pad.h);
+  ctx.shadowBlur = 0;
+
+  // H
+  ctx.fillStyle = '#fff';
+  ctx.font = 'bold 14px Arial';
+  ctx.textAlign = 'center';
+  ctx.fillText('H', pad.x + pad.w / 2, pad.y + 12);
+
+  // Blinking lights
+  if (Math.floor(time * 0.06) % 2 === 0) {
+    ctx.fillStyle = '#ff0';
+    ctx.beginPath(); ctx.arc(pad.x + 5, pad.y + 7, 3, 0, Math.PI * 2); ctx.fill();
+    ctx.beginPath(); ctx.arc(pad.x + pad.w - 5, pad.y + 7, 3, 0, Math.PI * 2); ctx.fill();
+  }
+}
+
+function drawCartoonPerson(p) {
+  if (p.rescued) return;
+  let wave = Math.sin(time * 0.08 + p.waveOffset) * 8;
+  let x = p.x, y = p.y;
+
+  // Shadow
+  ctx.fillStyle = 'rgba(0,0,0,0.2)';
+  ctx.beginPath();
+  ctx.ellipse(x, y + 2, 10, 3, 0, 0, Math.PI * 2);
+  ctx.fill();
+
+  // Body
+  ctx.fillStyle = p.color;
+  ctx.fillRect(x - 6, y - 18, 12, 14);
+
+  // Head
+  ctx.fillStyle = '#FFD4A0';
+  ctx.beginPath();
+  ctx.arc(x, y - 24, 8, 0, Math.PI * 2);
+  ctx.fill();
+
+  // Eyes
+  ctx.fillStyle = '#333';
+  ctx.beginPath();
+  ctx.arc(x - 3, y - 25, 1.5, 0, Math.PI * 2);
+  ctx.arc(x + 3, y - 25, 1.5, 0, Math.PI * 2);
+  ctx.fill();
+
+  // Smile
+  ctx.strokeStyle = '#333';
+  ctx.lineWidth = 1;
+  ctx.beginPath();
+  ctx.arc(x, y - 22, 3, 0.1, Math.PI - 0.1);
+  ctx.stroke();
+
+  // Waving arm
+  ctx.strokeStyle = p.color;
+  ctx.lineWidth = 3;
+  ctx.beginPath();
+  ctx.moveTo(x + 6, y - 14);
+  ctx.lineTo(x + 14, y - 22 + wave);
+  ctx.stroke();
+
+  // Other arm
+  ctx.beginPath();
+  ctx.moveTo(x - 6, y - 14);
+  ctx.lineTo(x - 10, y - 8);
+  ctx.stroke();
+
+  // Legs
+  ctx.strokeStyle = '#555';
+  ctx.lineWidth = 3;
+  ctx.beginPath(); ctx.moveTo(x - 3, y - 4); ctx.lineTo(x - 5, y); ctx.stroke();
+  ctx.beginPath(); ctx.moveTo(x + 3, y - 4); ctx.lineTo(x + 5, y); ctx.stroke();
+
+  // "E" prompt when helicopter is near
+  let dx = heli.x + heli.w/2 - x;
+  let dy = heli.y + heli.h/2 - y;
+  let dist = Math.sqrt(dx*dx + dy*dy);
+  if (dist < 80 && heli.carrying.length < heli.maxCarry) {
+    ctx.fillStyle = '#FFD700';
+    ctx.font = 'bold 16px Arial';
+    ctx.textAlign = 'center';
+    ctx.fillText('[E]', x, y - 40);
+  }
+}
+
+function drawHelicopter() {
+  let cx = heli.x + heli.w / 2;
+  let cy = heli.y + heli.h / 2;
+  let tilt = heli.vx * 2;
+
+  ctx.save();
+  ctx.translate(cx, cy);
+  ctx.rotate(tilt * Math.PI / 180);
+
+  // Body
+  ctx.fillStyle = '#e63946';
+  ctx.beginPath();
+  ctx.ellipse(0, 0, 35, 16, 0, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.strokeStyle = '#c1121f';
+  ctx.lineWidth = 2;
+  ctx.stroke();
+
+  // Cockpit window
+  ctx.fillStyle = '#a8dadc';
+  ctx.beginPath();
+  ctx.ellipse(14, -3, 12, 10, 0.2, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.strokeStyle = '#457b9d';
+  ctx.lineWidth = 1;
+  ctx.stroke();
+
+  // Tail
+  ctx.fillStyle = '#e63946';
+  ctx.beginPath();
+  ctx.moveTo(-30, -4);
+  ctx.lineTo(-50, -16);
+  ctx.lineTo(-50, -8);
+  ctx.lineTo(-30, 2);
+  ctx.closePath();
+  ctx.fill();
+  ctx.strokeStyle = '#c1121f';
+  ctx.lineWidth = 1.5;
+  ctx.stroke();
+
+  // Tail rotor
+  ctx.fillStyle = '#666';
+  let tr = Math.sin(time * 0.8) * 8;
+  ctx.fillRect(-51, -16 + tr, 3, 8 - tr);
+
+  // Skids
+  ctx.strokeStyle = '#333';
+  ctx.lineWidth = 2.5;
+  ctx.beginPath(); ctx.moveTo(-15, 14); ctx.lineTo(-15, 20); ctx.lineTo(20, 20); ctx.stroke();
+  ctx.beginPath(); ctx.moveTo(-5, 14); ctx.lineTo(-5, 20); ctx.stroke();
+  ctx.beginPath(); ctx.moveTo(10, 14); ctx.lineTo(10, 20); ctx.stroke();
+
+  // Rotor mast
+  ctx.fillStyle = '#555';
+  ctx.fillRect(-2, -18, 4, 5);
+
+  // Main rotor blades (spinning)
+  bladeAngle += 0.3;
+  ctx.strokeStyle = '#444';
+  ctx.lineWidth = 3;
+  for (let i = 0; i < 2; i++) {
+    let a = bladeAngle + i * Math.PI;
+    let bx = Math.cos(a) * 45;
+    ctx.beginPath();
+    ctx.moveTo(-bx, -18);
+    ctx.lineTo(bx, -18);
+    ctx.stroke();
+  }
+
+  // Carried people indicator
+  for (let i = 0; i < heli.carrying.length; i++) {
+    ctx.fillStyle = heli.carrying[i].color;
+    ctx.beginPath();
+    ctx.arc(-10 + i * 12, 10, 4, 0, Math.PI * 2);
+    ctx.fill();
+  }
+
+  ctx.restore();
+
+  // Wind particles when moving
+  if (Math.abs(heli.vx) > 1 || Math.abs(heli.vy) > 1) {
+    particles.push({
+      x: cx - heli.vx * 2 + (Math.random() - 0.5) * 20,
+      y: cy + 20 + Math.random() * 5,
+      vx: -heli.vx * 0.3 + (Math.random() - 0.5),
+      vy: 1 + Math.random(),
+      life: 20
+    });
+  }
+}
+
+function drawParticles() {
+  for (let i = particles.length - 1; i >= 0; i--) {
+    let p = particles[i];
+    p.x += p.vx;
+    p.y += p.vy;
+    p.life--;
+    if (p.life <= 0) { particles.splice(i, 1); continue; }
+    ctx.fillStyle = `rgba(200,200,200,${p.life / 20})`;
+    ctx.beginPath();
+    ctx.arc(p.x, p.y, 2, 0, Math.PI * 2);
+    ctx.fill();
+  }
+}
+
+function drawRescueEffect(x, y) {
+  for (let i = 0; i < 8; i++) {
+    particles.push({
+      x: x, y: y,
+      vx: (Math.random() - 0.5) * 4,
+      vy: -Math.random() * 3,
+      life: 15 + Math.random() * 10
+    });
+  }
+}
+
+function updateHeli() {
+  let accel = 0.35;
+  let friction = 0.96;
+  let gravity = 0.1;
+
+  if (keys['arrowleft'] || keys['a']) heli.vx -= accel;
+  if (keys['arrowright'] || keys['d']) heli.vx += accel;
+  if (keys['arrowup'] || keys['w']) heli.vy -= accel;
+  if (keys['arrowdown'] || keys['s']) heli.vy += accel;
+
+  heli.vy += gravity * 0.3;
+  heli.vx *= friction;
+  heli.vy *= friction;
+
+  heli.x += heli.vx;
+  heli.y += heli.vy;
+
+  // Boundaries
+  if (heli.x < 0) { heli.x = 0; heli.vx = 0; }
+  if (heli.x + heli.w > 900) { heli.x = 900 - heli.w; heli.vx = 0; }
+  if (heli.y < 0) { heli.y = 0; heli.vy = 0; }
+  if (heli.y + heli.h > 540) { heli.y = 540 - heli.h; heli.vy = 0; }
+}
+
+function tryPickup() {
+  if (heli.carrying.length >= heli.maxCarry) return;
+  let cx = heli.x + heli.w / 2;
+  let cy = heli.y + heli.h / 2;
+
+  for (let p of people) {
+    if (p.rescued) continue;
+    let dx = cx - p.x;
+    let dy = cy - p.y;
+    if (Math.sqrt(dx*dx + dy*dy) < 80) {
+      heli.carrying.push({ color: p.color });
+      p.rescued = true;
+      drawRescueEffect(p.x, p.y - 20);
+      break;
+    }
+  }
+}
+
+function tryDropoff() {
+  if (heli.carrying.length === 0) return;
+  let cx = heli.x + heli.w / 2;
+  let cy = heli.y + heli.h;
+
+  if (cx > pad.x && cx < pad.x + pad.w && cy > pad.y - 30 && cy < pad.y + pad.h + 20) {
+    let dropped = heli.carrying.length;
+    score += dropped;
+    heli.carrying = [];
+
+    // Big celebration effect
+    for (let i = 0; i < 20; i++) {
+      particles.push({
+        x: pad.x + pad.w / 2,
+        y: pad.y,
+        vx: (Math.random() - 0.5) * 6,
+        vy: -Math.random() * 5,
+        life: 25 + Math.random() * 15
+      });
+    }
+
+    // Spawn more people if needed
+    let alive = people.filter(p => !p.rescued).length;
+    if (alive < 3) spawnPeople(4);
+
+    document.getElementById('score').textContent = `Rescued: ${score}`;
+  }
+}
+
+let eWasPressed = false;
+function handlePickupDrop() {
+  if (keys['e'] && !eWasPressed) {
+    eWasPressed = true;
+    // If on pad, try dropoff first
+    let cx = heli.x + heli.w / 2;
+    let cy = heli.y + heli.h;
+    let onPad = cx > pad.x && cx < pad.x + pad.w && cy > pad.y - 30 && cy < pad.y + pad.h + 20;
+
+    if (onPad && heli.carrying.length > 0) {
+      tryDropoff();
+    } else {
+      tryPickup();
+    }
+  }
+  if (!keys['e']) eWasPressed = false;
+  document.getElementById('carrying').textContent = `Carrying: ${heli.carrying.length}/${heli.maxCarry}`;
+}
+
+// Draw pad drop-off prompt
+function drawPadPrompt() {
+  if (heli.carrying.length === 0) return;
+  let cx = heli.x + heli.w / 2;
+  let cy = heli.y + heli.h;
+  let onPad = cx > pad.x && cx < pad.x + pad.w && cy > pad.y - 40 && cy < pad.y + pad.h + 30;
+  if (onPad) {
+    ctx.fillStyle = '#FFD700';
+    ctx.font = 'bold 16px Arial';
+    ctx.textAlign = 'center';
+    ctx.fillText('[E] Drop off!', pad.x + pad.w / 2, pad.y - 10);
+  }
+}
+
+function loop() {
+  time++;
+  ctx.clearRect(0, 0, 900, 600);
+
+  drawSky();
+  drawClouds();
+  drawGround();
+  drawPad();
+
+  for (let p of people) drawCartoonPerson(p);
+
+  updateHeli();
+  handlePickupDrop();
+  drawHelicopter();
+  drawParticles();
+  drawPadPrompt();
+
+  requestAnimationFrame(loop);
+}
+</script>
+
+</body>
+</html>
